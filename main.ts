@@ -51,12 +51,12 @@ const SYMBOL = 'CBBTC';
 /** Lookback for the dip reference high: 60 one-minute bars = one hour. */
 const LOOKBACK_BARS = 60;
 /** Entry: close at least this many bps below the 60-bar high. */
-const DIP_BPS = 50;
-/** Take profit: position worth 102/100 of its cost. */
-const TAKE_PROFIT_NUM = 102n;
+const DIP_BPS = 40;
+/** Take profit: position worth 101/100 of its cost. */
+const TAKE_PROFIT_NUM = 101n;
 const TAKE_PROFIT_DEN = 100n;
-/** Stop loss: position worth 985/1000 of its cost (down 1.5%). */
-const STOP_LOSS_NUM = 985n;
+/** Stop loss: position worth 992/1000 of its cost (down 0.8%). */
+const STOP_LOSS_NUM = 992n;
 const STOP_LOSS_DEN = 1000n;
 /** Scored window length in bars (24h of 1-minute bars). */
 const WINDOW_BARS = 1440;
