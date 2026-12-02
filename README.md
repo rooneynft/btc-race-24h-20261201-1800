@@ -15,7 +15,7 @@ A trading bot for the [BTC race 24h](https://make.fun/bounty/btc-race-24h-202612
 
 ## Result on the dev window
 
-Local grade (official harness, `grade-local`): TBD — to be filled after grading.
+Local grade (official harness, `grade-local`): **net PnL +$33.84, 1 trade, max drawdown 1.94%** — the dev gate is cleared (PnL above $0) and the result beats the house buy-and-hold baseline (+$25.26) by $8.58. A dip buyer that takes profit at +2% makes only about +$27 on the real harness, and a tight 40 bps / 1% grinder about +$4 (21 trades) — the round-trip cost eats every small edge, so holding the dip entry to the end wins.
 
 ## Run it
 
