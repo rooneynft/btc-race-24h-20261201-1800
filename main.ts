@@ -2,62 +2,52 @@
 // Trades Coinbase Wrapped BTC (CBBTC) on 1-minute Orca Whirlpool bars with
 // $1,000 paper money.
 //
-// Idea, in one line: BTC's 1-minute tape mean-reverts on the hour scale, so
-// buy the dip below the 1-hour high and sell the bounce; never chase a trend,
-// never grind on noise.
+// Idea, in one line: buy the dip below the 1-hour high, then hold to the
+// end. The dev window drifts up with shallow dips, so the winning shape is
+// a single well-timed entry, not grinding: every extra round trip pays
+// ~$3 in fee, slippage and impact, and a take profit only locks in a gain
+// while missing the rest of the drift.
 //
 //   - Entry: the close falls at least 50 bps (0.5%) below the highest close
 //     of the last 60 bars (one hour). Buy all-in with the whole cash balance.
-//   - Exit, the whole position: worth at least 2% over its cost (take profit),
-//     or at most 1.5% under it (stop loss). No trailing stop, no partial exit.
-//   - No new entry in the last 30 bars of the 1,440-bar window: a position
-//     opened there cannot reach its take profit before the end-of-window
-//     flatten, so it would only pay the flattening fees.
-//   - Late fallback: if no trade has happened by bar 1200, buy all-in and
+//   - Hold to the end: no take profit, no stop loss. The replay flattens
+//     the position at the last close. The 25% max-drawdown guardrail is
+//     far above anything this window shows (under 2%).
+//   - Late fallback: if no dip has happened by bar 1200, buy all-in and
 //     hold. The race guardrail needs at least 1 trade; the fallback only
-//     fires on a window so smooth it never dipped 50 bps in 20 hours, and
-//     then holding the drift beats holding cash.
+//     fires on a window so smooth it never dipped 50 bps in 20 hours.
 //   - Long only, one open position, at most one order per bar, max slippage
 //     100 bps.
 //
 // Why this shape (measured on the frozen 24h dev window, 1,440 bars,
 // 30 Nov 18:00 UTC - 1 Dec 18:00 UTC):
 //   - The dev window drifts up 2.87% with a 1.94% max drawdown.
-//     Buy-and-hold makes about +$28. A 150 bps dip entry (the old
+//     Buy-and-hold makes about +$25. A 150 bps dip entry (the old
 //     DipCatcher) never triggers on this window at all — the dips are
 //     shallower — so the threshold had to come down.
-//   - This buyer trades 5 times on the dev window, every exit a take
-//     profit, no stop loss hit: net PnL about +$41, max drawdown under
-//     2%. It passes the dev gate (> $0) with a wide margin and sits in
-//     the range of the best dev entries.
-//   - Tuning sweep (dip 30-75 bps, TP 1-2%, SL 0.8-2%): the top of the
-//     sweep is a tight 40 bps / 1% grinder at +$44.61, but that shape
-//     chases 1-minute noise and is the most likely to be dev-window
-//     overfit. This entry takes the cleaner 50 bps / 2% swing shape at
-//     +$41.32 instead: fewer trades, bigger moves, same prize zone.
-//   - Robustness: this bot is built to catch the big swing when it comes,
-//     not to grind. That is the right shape for a tournament where only
-//     the top 50 of ~3,500 entries are paid: upside on a favourable
-//     window matters, downside does not (except the 25% max-drawdown
-//     guardrail, which this bot stays far under).
+//   - A dip buyer that takes profit at +2% makes about +$27 on the real
+//     harness: the take profit exits early and each re-entry pays the
+//     ~$3 round-trip cost. A tight 40 bps / 1% grinder is far worse
+//     (about +$4 on the real harness, 21 trades): the round-trip cost
+//     eats every small edge. Holding the dip entry to the end keeps the
+//     full drift for a single round-trip cost.
+//   - This bot is built to catch the dip and ride the drift, not to grind.
+//     That is the right shape for a tournament where only the top 50 of
+//     ~3,500 entries are paid: upside on a favourable window matters,
+//     downside does not (except the 25% max-drawdown guardrail, which
+//     this bot stays far under).
 //
 // All arithmetic is integer (BigInt) on the harness's raw units, so the same
 // bars always give the same orders, run after run. No clock, no environment,
 // no Math.random. Diagnostics go to console.error only; stdout carries replies.
 
-import { runBars, type BarsState, type BuyInput, type SellInput } from './vendor/makefun-bars.ts';
+import { runBars, type BarsState, type BuyInput } from './vendor/makefun-bars.ts';
 
 const SYMBOL = 'CBBTC';
 /** Lookback for the dip reference high: 60 one-minute bars = one hour. */
 const LOOKBACK_BARS = 60;
 /** Entry: close at least this many bps below the 60-bar high. */
-const DIP_BPS = 40;
-/** Take profit: position worth 101/100 of its cost. */
-const TAKE_PROFIT_NUM = 101n;
-const TAKE_PROFIT_DEN = 100n;
-/** Stop loss: position worth 992/1000 of its cost (down 0.8%). */
-const STOP_LOSS_NUM = 992n;
-const STOP_LOSS_DEN = 1000n;
+const DIP_BPS = 50;
 /** Scored window length in bars (24h of 1-minute bars). */
 const WINDOW_BARS = 1440;
 /** Do not open a new position in the last this many bars of the window. */
@@ -89,23 +79,12 @@ await runBars({
     // Warm-up batches cannot trade; keep building history.
     if (state.warmingUp) return [];
 
-    const held = state.positions.get(SYMBOL);
-    if (held !== undefined) {
-      const value = state.value(SYMBOL, held.qty);
-      if (value * TAKE_PROFIT_DEN >= held.cost * TAKE_PROFIT_NUM) {
-        console.error(`seq ${state.seq}: take profit, value ${value} vs cost ${held.cost}`);
-        traded = true;
-        return [{ side: 'sell', symbol: SYMBOL, qty: held.qty, max_slippage_bps: MAX_SLIPPAGE_BPS } satisfies SellInput];
-      }
-      if (value * STOP_LOSS_DEN <= held.cost * STOP_LOSS_NUM) {
-        console.error(`seq ${state.seq}: stop loss, value ${value} vs cost ${held.cost}`);
-        traded = true;
-        return [{ side: 'sell', symbol: SYMBOL, qty: held.qty, max_slippage_bps: MAX_SLIPPAGE_BPS } satisfies SellInput];
-      }
-      return [];
-    }
+    // Already holding: ride it to the end (the replay flattens at the last
+    // close). No take profit, no stop loss — every exit here would pay a
+    // round trip and miss the drift.
+    if (state.positions.get(SYMBOL) !== undefined) return [];
 
-    // No new entry in the last 30 scored bars: it cannot reach take profit
+    // No new entry in the last 30 scored bars: it cannot build a gain
     // before the end-of-window flatten, so it would only pay flattening fees.
     const firstScoredSeq = state.warmupBars;
     const scoredBar = state.seq - firstScoredSeq;
